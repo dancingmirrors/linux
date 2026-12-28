@@ -179,7 +179,7 @@ nouveau_abi16_chan_fini(struct nouveau_abi16 *abi16,
 		drm_sched_entity_kill(&chan->sched->entity);
 
 	if (chan->chan)
-		nouveau_channel_idle(chan->chan);
+		nouveau_channel_idle_or_kill(chan->chan);
 
 	if (chan->sched)
 		nouveau_sched_destroy(&chan->sched);

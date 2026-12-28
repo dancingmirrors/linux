@@ -9,11 +9,12 @@
 #include "nouveau_gem.h"
 #include "nouveau_mem.h"
 #include "nouveau_dma.h"
+#include "nouveau_fence.h"
 #include "nouveau_exec.h"
 #include "nouveau_abi16.h"
 #include "nouveau_sched.h"
 
-#define NOUVEAU_SCHED_JOB_TIMEOUT_MS		60000
+#define NOUVEAU_SCHED_JOB_TIMEOUT_MS		10000
 
 /* Starts at 0, since the DRM scheduler interprets those parameters as (initial)
  * index to the run-queue array.
@@ -372,12 +373,38 @@ nouveau_sched_run_job(struct drm_sched_job *sched_job)
 	return nouveau_job_run(job);
 }
 
+static bool
+nouveau_sched_job_finished(struct nouveau_job *job)
+{
+	struct dma_fence *fence;
+
+	/* Pairs with smp_store_release() in drm_sched_fence_set_parent(). */
+	fence = smp_load_acquire(&job->base.s_fence->parent);
+	if (!fence)
+		return false;
+
+	if (dma_fence_test_signaled_flag(fence))
+		return true;
+
+	if (!nouveau_fence_poll(fence))
+		return false;
+
+	NV_PRINTK(warn, job->cli, "job timeout, but it's done, missed an interrupt?\n");
+	return true;
+}
+
 static enum drm_gpu_sched_stat
 nouveau_sched_timedout_job(struct drm_sched_job *sched_job)
 {
 	struct drm_gpu_scheduler *sched = sched_job->sched;
 	struct nouveau_job *job = to_nouveau_job(sched_job);
 	enum drm_gpu_sched_stat stat = DRM_GPU_SCHED_STAT_RESET;
+
+	/* Needs to happen before drm_sched_stop(), which isn't allowed for
+	 * DRM_GPU_SCHED_STAT_NO_HANG.
+	 */
+	if (nouveau_sched_job_finished(job))
+		return DRM_GPU_SCHED_STAT_NO_HANG;
 
 	drm_sched_stop(sched, sched_job);
 

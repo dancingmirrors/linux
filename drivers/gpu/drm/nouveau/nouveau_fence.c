@@ -299,6 +299,27 @@ nouveau_fence_done(struct nouveau_fence *fence)
 	return dma_fence_is_signaled(&fence->base);
 }
 
+bool
+nouveau_fence_poll(struct dma_fence *f)
+{
+	struct nouveau_fence *fence = nouveau_local_fence(f, NULL);
+	struct nouveau_fence_chan *fctx;
+	struct nouveau_channel *chan;
+	unsigned long flags;
+
+	if (fence) {
+		fctx = nouveau_fctx(fence);
+
+		spin_lock_irqsave(&fctx->lock, flags);
+		chan = rcu_dereference_protected(fence->channel, lockdep_is_held(&fctx->lock));
+		if (chan)
+			nouveau_fence_update(chan, fctx);
+		spin_unlock_irqrestore(&fctx->lock, flags);
+	}
+
+	return dma_fence_is_signaled(f);
+}
+
 static long
 nouveau_fence_wait_legacy(struct dma_fence *f, bool intr, long wait)
 {

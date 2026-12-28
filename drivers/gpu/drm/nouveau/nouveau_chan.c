@@ -85,6 +85,33 @@ nouveau_channel_idle(struct nouveau_channel *chan)
 	return 0;
 }
 
+#define NOUVEAU_CHANNEL_FINI_TIMEOUT_MS	2000
+
+void
+nouveau_channel_idle_or_kill(struct nouveau_channel *chan)
+{
+	struct nouveau_fence *fence = NULL;
+	int ret;
+
+	if (!chan->fence || atomic_read(&chan->killed))
+		return;
+
+	ret = nouveau_fence_new(&fence, chan);
+	if (!ret) {
+		dma_fence_wait_timeout(&fence->base, false,
+				       msecs_to_jiffies(NOUVEAU_CHANNEL_FINI_TIMEOUT_MS));
+		if (!nouveau_fence_poll(&fence->base))
+			ret = -ETIMEDOUT;
+		nouveau_fence_unref(&fence);
+	}
+
+	if (ret) {
+		NV_PRINTK(warn, chan->cli, "channel %d [%s] didn't idle (%d), killing it\n",
+			  chan->chid, chan->cli->name, ret);
+		nouveau_channel_kill(chan);
+	}
+}
+
 void
 nouveau_channel_del(struct nouveau_channel **pchan)
 {
